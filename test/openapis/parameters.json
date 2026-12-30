@@ -1,0 +1,60 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "parameters", "version": "1.0.0" },
+  "servers": [{ "url": "http://localhost/{base-path}", "variables": { "base-path": { "default": "v1" } } }],
+  "paths": {
+    "/items/{item-id}/files/{path}": {
+      "get": {
+        "operationId": "getFile",
+        "security": [{ "key": [] }],
+        "parameters": [
+          { "name": "item-id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "path", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "X-Trace-Id", "in": "header", "schema": { "type": "string" } },
+          { "name": "Content-Type", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "filter[name]", "in": "query", "schema": { "type": "string" } },
+          { "name": "session-id", "in": "cookie", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "File",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/File" } } }
+          }
+        }
+      }
+    },
+    "/colors/{simple}/{label}/{matrix}": {
+      "get": {
+        "operationId": "getColors",
+        "parameters": [
+          { "name": "simple", "in": "path", "required": true, "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "label", "in": "path", "required": true, "style": "label", "schema": { "type": "string" } },
+          { "name": "matrix", "in": "path", "required": true, "style": "matrix", "explode": true, "schema": { "type": "array", "items": { "type": "string" } } }
+        ],
+        "responses": { "200": { "description": "Colors" } }
+      }
+    },
+    "/search": {
+      "get": {
+        "operationId": "search",
+        "parameters": [
+          { "name": "ids", "in": "query", "schema": { "type": "array", "items": { "type": "integer" } } },
+          { "name": "tags[]", "in": "query", "explode": true, "schema": { "$ref": "#/components/schemas/Tags" } },
+          { "name": "joined", "in": "query", "explode": false, "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "piped", "in": "query", "style": "pipeDelimited", "schema": { "type": "array", "items": { "type": "string" } } },
+          { "name": "range", "in": "query", "schema": { "type": "object", "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } } } },
+          { "name": "text", "in": "query", "schema": { "type": "string" } },
+          { "name": "colors", "in": "cookie", "explode": true, "schema": { "type": "array", "items": { "type": "string" } } }
+        ],
+        "responses": { "200": { "description": "Results" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Tags": { "type": "array", "items": { "type": "string" } },
+      "File": { "type": "object", "properties": { "2fa": { "type": "boolean" }, "@odata.id": { "type": "string" } } }
+    },
+    "securitySchemes": { "key": { "type": "apiKey", "in": "query", "name": "api-key" } }
+  }
+}

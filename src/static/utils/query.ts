@@ -1,3 +1,5 @@
+import Axios from "axios";
+
 type ParsedUrlQueryInput = NodeJS.Dict<string | number | boolean | ReadonlyArray<string> | ReadonlyArray<number> | ReadonlyArray<boolean> | null>
 
 const isObject = (value: any): value is object => {
@@ -56,6 +58,27 @@ const queryDeepObject =
     }
     throw new Error(`Unsupported value: ${name}`);
   }
+
+const serializeParam = (name: string, value: unknown): string[] => {
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)) return value.flatMap(item => serializeParam(name, item));
+  if (isObject(value) && !(value instanceof Date)) {
+    return Object.entries(value).flatMap(([key, item]) => serializeParam(`${name}[${key}]`, item));
+  }
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  return [`${encodeURIComponent(name)}=${encodeURIComponent(text)}`];
+}
+
+const serialize = (params: Record<string, unknown>): string =>
+  Object.entries(params).flatMap(([name, value]) => serializeParam(name, value)).join('&');
+
+/**
+ * Repeats the key for arrays, like `ids=1&ids=2`. By default, axios adds brackets to the key.
+ *
+ * Axios only accepts a function before 0.28, and only an object in some later versions.
+ */
+export const paramsSerializer: any =
+  parseFloat((Axios as { VERSION?: string }).VERSION ?? '0') >= 0.28 ? {serialize} : serialize;
 
 export const query =
   (

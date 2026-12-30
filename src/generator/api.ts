@@ -1,16 +1,17 @@
 import {AffectPath, Api, Path, Schema, Security, Server} from "@automatons/parser";
 import {OptionalKind, ParameterDeclarationStructure, Scope} from "ts-morph";
+import {parameterNames, propertyAccess, propertyKey} from "./names";
 import {render} from "./render";
 import {schemaToType} from "./schema";
 import {docs} from "./comment";
-import {extractApiMeta} from "../extractors/api";
+import {extractApiMeta, extractHeaders, isArrayQuery, isExploded} from "../extractors/api";
 
 const isAffect = (path: Path): path is AffectPath => "forms" in path;
 const formsOf = (path: Path): NonNullable<AffectPath["forms"]> => (isAffect(path) && path.forms ? path.forms : []);
 
 type Entry = {name: string; required?: boolean; schema: Schema};
 const objectType = (entries: ReadonlyArray<Entry>): string =>
-  `{ ${entries.map((e) => `${e.name}${e.required ? "" : "?"}: ${schemaToType(e.schema)}, `).join("")}}`;
+  `{ ${entries.map((e) => `${propertyKey(e.name)}${e.required ? "" : "?"}: ${schemaToType(e.schema)}, `).join("")}}`;
 const allOptional = (entries: ReadonlyArray<{required?: boolean}> = []): boolean => entries.every((e) => !e.required);
 
 const contentType = (path: Path): string => {
@@ -20,8 +21,8 @@ const contentType = (path: Path): string => {
     : "'application/json'";
 };
 const headersType = (path: Path): string =>
-  `{ 'Content-Type': ${contentType(path)}, ${(path.headers ?? [])
-    .map((h) => `${h.name}${h.required ? "" : "?"}: ${schemaToType(h.schema)}, `)
+  `{ 'Content-Type': ${contentType(path)}, ${extractHeaders(path)
+    .map((h) => `${propertyKey(h.name)}${h.required ? "" : "?"}: ${schemaToType(h.schema)}, `)
     .join("")}}`;
 
 const serverUnion = (servers: Server[]): string => servers.map((server) => `${server.name}Server`).join(" | ");
@@ -49,7 +50,7 @@ const cookiesParam = (path: Path): OptionalKind<ParameterDeclarationStructure> |
 const headersParam = (path: Path): OptionalKind<ParameterDeclarationStructure> => ({
   name: "headers",
   type: headersType(path),
-  ...withInit(allOptional(path.headers) ? "{ 'Content-Type': 'application/json' }" : undefined),
+  ...withInit(allOptional(extractHeaders(path)) ? "{ 'Content-Type': 'application/json' }" : undefined),
 });
 const serverParam = (path: Path): OptionalKind<ParameterDeclarationStructure> | undefined =>
   path.servers?.length
@@ -64,8 +65,9 @@ const compact = <T>(items: (T | undefined)[]): T[] => items.filter((item): item 
 
 const requestParams = (path: Path): OptionalKind<ParameterDeclarationStructure>[] => {
   const forms = formsOf(path);
+  const names = parameterNames((path.parameters ?? []).map((p) => p.name));
   return compact([
-    ...(path.parameters ?? []).map((p) => ({name: p.name, type: schemaToType(p.schema)})),
+    ...(path.parameters ?? []).map((p, i) => ({name: names[i]!, type: schemaToType(p.schema)})),
     forms.length ? {name: "form", type: forms.map((form) => schemaToType(form.schema)).join(" | ")} : undefined,
     queriesParam(path),
     queryStringParam(path),
@@ -92,8 +94,9 @@ const AXIOS_METHODS = ["get", "post", "put", "patch", "delete", "head", "options
 
 const requestBody = (api: Api, path: Path): string[] => {
   const forms = formsOf(path);
+  const names = parameterNames((path.parameters ?? []).map((p) => p.name));
   const replaces = (path.parameters ?? [])
-    .map((p) => `.replace("{${p.name}}", template('${p.name}', ${p.name}, '${p.style ?? "simple"}', ${p.explode ?? false}))`)
+    .map((p, i) => `.replace("{${p.name}}", template('${p.name}', ${names[i]}, '${p.style ?? "simple"}', ${p.explode ?? false}, encodeURIComponent))`)
     .join("");
   void api;
   const call = AXIOS_METHODS.includes(path.method)
@@ -111,14 +114,16 @@ const configBody = (api: Api, path: Path): string[] => {
   const securities = path.securities ?? [];
   const params = compact([
     "...config?.params,",
-    ...(path.queries ?? []).map((q) => `...query("${q.name}", queries.${q.name}, '${q.style ?? "form"}', ${q.explode ?? false}),`),
+    ...(path.queries ?? []).map((q) => `...query("${q.name}", ${propertyAccess("queries", q.name)}, '${q.style ?? "form"}', ${isExploded(q)}),`),
     path.querystring ? "...querystring," : undefined,
-    ...securities.map((s) => (s.type === "apiKey" && s.in === "query" ? `${s.key}: await this.security("${s.name}"),` : undefined)),
+    ...securities.map((s) => (s.type === "apiKey" && s.in === "query" ? `${propertyKey(s.key)}: await this.security("${s.name}"),` : undefined)),
   ]);
   const cookieStatements = compact<string>([
     ...(path.cookies ?? []).map(
-      (c) =>
-        `if (cookies.${c.name}) { _cookies += Object.entries(query('${c.name}', cookies.${c.name}, 'form', ${c.explode ?? false})).reduce((pre, [key, value]) => \`\${pre}\${key}=\${value};\`, ''); }`,
+      (c) => {
+        const value = propertyAccess("cookies", c.name);
+        return `if (${value}) { _cookies += Object.entries(query('${c.name}', ${value}, 'form', ${c.explode ?? false})).reduce((pre, [key, value]) => \`\${pre}\${key}=\${value};\`, ''); }`;
+      },
     ),
     ...securities.flatMap((s) =>
       s.type === "apiKey" && s.in === "cookie"
@@ -130,8 +135,11 @@ const configBody = (api: Api, path: Path): string[] => {
     ),
   ]);
   const headerStatements = compact<string>([
-    ...(path.headers ?? []).map(
-      (h) => `if (headers.${h.name}) { _headers['${h.name}'] = template('${h.name}', headers.${h.name}, 'simple', ${h.explode ?? false}); }`,
+    ...extractHeaders(path).map(
+      (h) => {
+        const value = propertyAccess("headers", h.name);
+        return `if (${value}) { _headers['${h.name}'] = template('${h.name}', ${value}, 'simple', ${h.explode ?? false}); }`;
+      },
     ),
     ...securities.map((s) => {
       if (s.type === "apiKey" && s.in === "header") return `_headers['${s.key}'] = await this.security("${s.name}");`;
@@ -146,16 +154,16 @@ const configBody = (api: Api, path: Path): string[] => {
     `const params = { ${params.join(" ")} };`,
     "let _cookies = config?.headers?.Cookie ?? '';",
     ...cookieStatements,
-    "const _headers = Object.assign({ ...config?.headers, 'Content-Type': headers['Content-Type'] }, _cookies ? { Cookie: _cookies } : undefined);",
+    "const _headers: Record<string, any> = Object.assign({ ...config?.headers, 'Content-Type': headers['Content-Type'] }, _cookies ? { Cookie: _cookies } : undefined);",
     ...headerStatements,
-    `return { ...config, ${basic ? `auth: await this.security("${basic.name}"), ` : ""}baseURL: config?.baseURL ? config.baseURL : ${api.title}Config.server(server), params, headers: _headers };`,
+    `return { ${path.queries?.some(isArrayQuery) ? "paramsSerializer, " : ""}...config, ${basic ? `auth: await this.security("${basic.name}"), ` : ""}baseURL: config?.baseURL ? config.baseURL : ${api.title}Config.server(server), params, headers: _headers };`,
   ];
 };
 
 const serverTypeAlias = (server: Server): string => {
   const values = server.values?.length
     ? `; values: { ${server.values
-        .map((v) => `${v.name}: ${v.enums?.length ? v.enums.map((e) => `'${e}'`).join(" | ") : "string"} `)
+        .map((v) => `${propertyKey(v.name)}: ${v.enums?.length ? v.enums.map((e) => `'${e}'`).join(" | ") : "string"} `)
         .join("")}}`
     : "";
   return `{ name: "${server.name}"${values} }`;
@@ -164,7 +172,7 @@ const serverTypeAlias = (server: Server): string => {
 const serverMethodStatements = (servers: Server[]): string[] => [
   ...servers.map((server) => {
     const replaces = (server.values ?? [])
-      .map((v) => `.replace('{${v.name}}', template('${v.name}', server.values.${v.name}, 'simple', false))`)
+      .map((v) => `.replace('{${v.name}}', template('${v.name}', ${propertyAccess("server.values", v.name)}, 'simple', false))`)
       .join("");
     return `if ('${server.name}' === server.name) { return '${server.url}'${replaces}; }`;
   }),
@@ -173,7 +181,12 @@ const serverMethodStatements = (servers: Server[]): string[] => [
 
 const utilImports = (api: Api): string[] => {
   const meta = extractApiMeta(api);
-  return compact([meta.hasTemplate ? "template" : undefined, meta.hasQuery ? "query" : undefined, meta.hasFormData ? "formData" : undefined]);
+  return compact([
+    meta.hasTemplate ? "template" : undefined,
+    meta.hasQuery ? "query" : undefined,
+    meta.hasArrayQuery ? "paramsSerializer" : undefined,
+    meta.hasFormData ? "formData" : undefined,
+  ]);
 };
 
 /**

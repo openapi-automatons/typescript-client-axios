@@ -1,3 +1,4 @@
+import {QueryParameter} from "@automatons/parser";
 import {extractApiMeta} from "./api";
 
 it('should extract meta', () => {
@@ -8,7 +9,7 @@ it('should extract meta', () => {
     imports: [],
     paths: []
   }))
-    .toEqual({hasQuery: false, hasTemplate: false, hasFormData: false});
+    .toEqual({hasQuery: false, hasArrayQuery: false, hasTemplate: false, hasFormData: false});
   expect(extractApiMeta({
     title: 'test',
     filename: 'test',
@@ -16,7 +17,7 @@ it('should extract meta', () => {
     imports: [],
     paths: []
   }))
-    .toEqual({hasQuery: false, hasTemplate: true, hasFormData: false});
+    .toEqual({hasQuery: false, hasArrayQuery: false, hasTemplate: true, hasFormData: false});
   expect(extractApiMeta({
     title: 'test',
     filename: 'test',
@@ -30,7 +31,7 @@ it('should extract meta', () => {
       servers: []
     }]
   }))
-    .toEqual({hasQuery: true, hasTemplate: false, hasFormData: false});
+    .toEqual({hasQuery: true, hasArrayQuery: false, hasTemplate: false, hasFormData: false});
   expect(extractApiMeta({
     title: 'test',
     filename: 'test',
@@ -45,5 +46,17 @@ it('should extract meta', () => {
       servers: []
     }]
   }))
-    .toEqual({hasQuery: false, hasTemplate: false, hasFormData: true});
+    .toEqual({hasQuery: false, hasArrayQuery: false, hasTemplate: false, hasFormData: true});
+});
+
+it.each<[boolean, QueryParameter]>([
+  [true, {name: 'test', schema: {type: 'array'}, style: 'form'}],
+  [true, {name: 'test', schema: {type: 'array'}, style: 'form', explode: true}],
+  [true, {name: 'test', schema: {type: 'model', name: 'Test'}, style: 'form'}],
+  [false, {name: 'test', schema: {type: 'array'}, style: 'form', explode: false}],
+  [false, {name: 'test', schema: {type: 'array'}, style: 'pipeDelimited', explode: true}],
+  [false, {name: 'test', schema: {type: 'string'}, style: 'form'}],
+])('should extract %s for the array query %j', (expected, query) => {
+  const paths = [{name: '', method: 'get', path: '', queries: [query], servers: []}];
+  expect(extractApiMeta({title: 'test', filename: 'test', servers: [], imports: [], paths}).hasArrayQuery).toBe(expected);
 });

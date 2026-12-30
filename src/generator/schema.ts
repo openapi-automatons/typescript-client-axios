@@ -1,6 +1,5 @@
 import {Schema} from "@automatons/parser";
-
-const quoteKey = (name: string): string => (name.includes("-") ? `"${name}"` : name);
+import {propertyKey} from "./names";
 
 const nullable = (schema: {nullable?: boolean}): string => (schema.nullable ? " | null" : "");
 
@@ -17,7 +16,7 @@ export const schemaToType = (schema: Schema): string => {
         const props = schema.properties
           .map(
             (property) =>
-              `/**\n * ${property.name}\n */\n${quoteKey(property.name)}${
+              `/**\n * ${property.name}\n */\n${propertyKey(property.name)}${
                 property.required ? "" : "?"
               }: ${schemaToType(property.schema)};`,
           )
